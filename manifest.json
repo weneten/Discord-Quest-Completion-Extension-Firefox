@@ -1,0 +1,22 @@
+{
+  "manifest_version": 2,
+  "name": "Discord Quest Completer",
+  "version": "1.0.0",
+  "description": "Complete Discord quests automatically",
+  "permissions": [
+    "webRequest",
+    "webRequestBlocking",
+    "*://*.discord.com/*"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://discord.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_end"
+    }
+  ],
+  "web_accessible_resources": ["injected.js"]
+}
