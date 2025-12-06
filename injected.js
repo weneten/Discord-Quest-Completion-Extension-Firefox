@@ -38,6 +38,13 @@
       quest.config?.application?.id,
       quest.config?.application?.applicationId,
       quest.config?.application?.application_id,
+      taskData?.applicationId,
+      taskData?.application_id,
+      taskData?.targetApplicationId,
+      taskData?.target_application_id,
+      taskData?.application?.id,
+      taskData?.application?.applicationId,
+      taskData?.application?.application_id,
       task.applicationId,
       task.application_id,
       task.targetApplicationId,
@@ -53,6 +60,8 @@
     const applicationName = pickFirstValid([
       quest.config?.applicationName,
       quest.config?.application?.name,
+      taskData?.applicationName,
+      taskData?.application?.name,
       task.applicationName,
       task.application?.name,
       applicationSegments[0]?.name,
@@ -63,6 +72,84 @@
       applicationId,
       applicationName: applicationName || 'Unknown App'
     };
+  }
+
+  function toNumber(value) {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value === 'string' && /^\d+(\.\d+)?$/.test(value.trim())) return Number(value);
+    return undefined;
+  }
+
+  // Resolve how many seconds the desktop quest actually needs, covering new field names Discord uses
+  function resolveDesktopSecondsNeeded(taskData, quest, fallback = 900) {
+    const rawCandidates = [
+      ['taskData.target', taskData?.target],
+      ['taskData.targetSeconds', taskData?.targetSeconds],
+      ['taskData.durationSeconds', taskData?.durationSeconds],
+      ['taskData.requiredSeconds', taskData?.requiredSeconds],
+      ['taskData.duration', taskData?.duration],
+      ['taskData.requiredMinutes*60', typeof taskData?.requiredMinutes === 'number' ? taskData.requiredMinutes * 60 : undefined],
+      ['taskData.requiredDuration.seconds', taskData?.requiredDuration?.seconds],
+      ['taskData.requiredDuration.minutes*60', typeof taskData?.requiredDuration?.minutes === 'number' ? taskData.requiredDuration.minutes * 60 : undefined],
+      ['taskData.goalSeconds', taskData?.goalSeconds],
+      ['taskData.playDurationSeconds', taskData?.playDurationSeconds],
+      ['taskData.timeRequirementSeconds', taskData?.timeRequirementSeconds],
+      ['taskData.timeRequirement.seconds', taskData?.timeRequirement?.seconds],
+      ['taskData.timeRequirement.minutes*60', typeof taskData?.timeRequirement?.minutes === 'number' ? taskData.timeRequirement.minutes * 60 : undefined],
+      ['taskData.requiredDurationSeconds', taskData?.requiredDurationSeconds],
+      ['task.target', taskData?.task?.target],
+      ['task.targetSeconds', taskData?.task?.targetSeconds],
+      ['task.durationSeconds', taskData?.task?.durationSeconds],
+      ['task.requiredSeconds', taskData?.task?.requiredSeconds],
+      ['task.duration', taskData?.task?.duration],
+      ['task.requiredMinutes*60', typeof taskData?.task?.requiredMinutes === 'number' ? taskData.task.requiredMinutes * 60 : undefined],
+      ['task.requiredDuration.seconds', taskData?.task?.requiredDuration?.seconds],
+      ['task.requiredDuration.minutes*60', typeof taskData?.task?.requiredDuration?.minutes === 'number' ? taskData.task.requiredDuration.minutes * 60 : undefined],
+      ['task.goalSeconds', taskData?.task?.goalSeconds],
+      ['task.playDurationSeconds', taskData?.task?.playDurationSeconds],
+      ['task.timeRequirementSeconds', taskData?.task?.timeRequirementSeconds],
+      ['task.timeRequirement.seconds', taskData?.task?.timeRequirement?.seconds],
+      ['task.timeRequirement.minutes*60', typeof taskData?.task?.timeRequirement?.minutes === 'number' ? taskData.task.timeRequirement.minutes * 60 : undefined],
+      ['task.requiredDurationSeconds', taskData?.task?.requiredDurationSeconds],
+      ['config.applicationRunRequirementSeconds', quest.config?.applicationRunRequirementSeconds],
+      ['config.applicationRunRequirementMinutes*60', typeof quest.config?.applicationRunRequirementMinutes === 'number' ? quest.config.applicationRunRequirementMinutes * 60 : undefined],
+      ['config.applicationRunRequirement.seconds', quest.config?.applicationRunRequirement?.seconds],
+      ['config.applicationRunRequirement.minutes*60', typeof quest.config?.applicationRunRequirement?.minutes === 'number' ? quest.config.applicationRunRequirement.minutes * 60 : undefined],
+      ['config.applicationRunRequirement.durationSeconds', quest.config?.applicationRunRequirement?.durationSeconds],
+      ['config.applicationRunTimeSeconds', quest.config?.applicationRunTimeSeconds],
+      ['config.runDurationSeconds', quest.config?.runDurationSeconds],
+      ['config.questDurationSeconds', quest.config?.questDurationSeconds],
+      ['config.runtimeSeconds', quest.config?.runtimeSeconds],
+      ['config.runTimeSeconds', quest.config?.runTimeSeconds],
+      ['config.requiredSeconds', quest.config?.requiredSeconds],
+      ['config.requiredDurationSeconds', quest.config?.requiredDurationSeconds],
+      ['config.playDurationSeconds', quest.config?.playDurationSeconds]
+    ];
+
+    const candidates = rawCandidates
+      .map(([label, value]) => [label, toNumber(value)])
+      .filter(([, value]) => Number.isFinite(value) && value > 0);
+
+    const resolved = candidates.length ? candidates[0][1] : fallback;
+
+    console.log('⏱️ Duration candidates (seconds):', candidates.map(([k, v]) => `${k}=${v}`));
+    if (!candidates.length) {
+      console.log(`⏱️ Using fallback desktop duration: ${fallback} seconds (no matching fields found)`);
+    }
+
+    return resolved;
+  }
+
+  function logDesktopDebug(taskData, quest) {
+    console.log('🧩 taskData:', JSON.stringify(taskData, null, 2));
+    console.log('🧩 quest.config:', JSON.stringify(quest.config, null, 2));
+  }
+
+  function getDesktopProgressSeconds(userStatus) {
+    const progressObj = userStatus?.progress?.PLAY_ON_DESKTOP;
+    if (typeof progressObj?.value === 'number') return progressObj.value;
+    if (typeof userStatus?.streamProgressSeconds === 'number') return userStatus.streamProgressSeconds;
+    return 0;
   }
   
   // Listen for the custom event from content script
@@ -196,10 +283,20 @@
     console.log('🎮 Starting desktop game quest...');
     const { applicationId, applicationName } = resolveApplicationMetadata(quest, taskData);
 
-    const secondsNeeded = (taskData.task?.target || 900);
+    const secondsNeeded = resolveDesktopSecondsNeeded(taskData, quest);
+    const initialProgress = getDesktopProgressSeconds(quest.userStatus);
+    const remainingSeconds = Math.max(secondsNeeded - initialProgress, 0);
+
+    logDesktopDebug(taskData, quest);
     
     console.log(`🎯 Game: ${applicationName}`);
     console.log(`⏱️ Time needed: ${secondsNeeded} seconds (${Math.ceil(secondsNeeded / 60)} minutes)`);
+    console.log(`⏳ Progress so far: ${initialProgress}/${secondsNeeded} seconds (${Math.max(remainingSeconds, 0)} seconds left)`);
+
+    if (remainingSeconds <= 0) {
+      console.log('✅ Quest already meets the required time; waiting for Discord to confirm completion.');
+      return;
+    }
     
     // Fetch application data
     const res = await api.get({
@@ -250,9 +347,7 @@
     // Monitor progress
     return new Promise((resolve) => {
       const fn = (data) => {
-        const progress = quest.config.configVersion === 1
-          ? data.userStatus.streamProgressSeconds
-          : Math.floor(data.userStatus.progress.PLAY_ON_DESKTOP.value);
+        const progress = getDesktopProgressSeconds(data.userStatus);
         
         console.log(`📊 Quest progress: ${progress}/${secondsNeeded} seconds`);
         
